@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sikimuAI</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#f4f6f2;color:#193e36;font:16px/1.65 system-ui,sans-serif}
+main{max-width:640px;margin:8vh auto;padding:0 18px}
+h1{font-size:1.55rem;letter-spacing:.06em;margin:0 0 24px}
+nav{display:flex;background:#e1e9e2;border-radius:14px;padding:5px;margin-bottom:20px}
+button,input{font:inherit;color:inherit;min-width:0}
+button{border:none;border-radius:10px;padding:10px 16px;background:#e2ebe5;cursor:pointer;font-weight:550}
+nav button{flex:1;background:transparent}
+nav button[aria-pressed=true]{background:white;box-shadow:0 1px 5px #1232}
+.primary{color:white;background:#17634f}
+button:disabled{opacity:.45;cursor:default}
+.card{background:white;border:1px solid #d4dfd7;border-radius:18px;padding:18px}
+.editor{position:relative;height:200px}
+textarea,#ghost{position:absolute;inset:0;height:100%;width:100%;padding:0;margin:0;border:none;resize:none;overflow:auto;font:18px/2 system-ui,sans-serif;white-space:pre-wrap;overflow-wrap:anywhere;line-break:anywhere;background:transparent;color:inherit;letter-spacing:.03em}
+#ghost{pointer-events:none;scrollbar-width:none}
+#ghost span{color:transparent}
+#ghost b{color:#889993;font-weight:400}
+textarea{outline:none}
+.card:focus-within{border-color:#398974}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}
+.row button{flex:1;padding:10px 6px}
+p,footer{font-size:14px;color:#536d65}
+output{display:block;min-height:110px;font-size:20px;overflow-wrap:anywhere}
+form{display:flex;gap:8px}input{width:100%;border:1px solid #cadad1;border-radius:10px;padding:10px}form button{white-space:nowrap}
+footer{margin-top:28px;border-top:1px solid #d4dfd7;padding-top:12px}
+</style>
+<main>
+<h1>sikimuAI</h1>
+<nav><button id="write" aria-pressed="true">文章補完</button><button id="talk" aria-pressed="false">対話</button></nav>
+<section id="writing">
+<div class="card"><div class="editor">
+<div id="ghost" aria-hidden="true"><span id="prefix"></span><b id="tail"></b></div>
+<textarea id="draft" spellcheck="false" aria-label="文章を入力" placeholder="文章を入力"></textarea>
+</div></div>
+<div class="row"><button id="accept" class="primary" disabled>確定</button><button id="again" disabled>別の候補</button><button id="clear" disabled>破棄</button></div>
+<p>文末に続きが薄く表示されます。Tab で確定、Esc で破棄。</p>
+<span id="hint" role="status" style="position:absolute;clip-path:inset(50%)"></span>
+</section>
+<section id="chat" hidden>
+<div class="card"><output id="answer" aria-label="返事"></output>
+<form><input id="q" aria-label="質問" placeholder="質問を入力" required autocomplete="off"><button id="send" class="primary" disabled>送る</button></form></div>
+<p>一問一答です。前のやりとりは覚えません。</p>
+</section>
+<p id="msg" role="status">読み込み中…</p>
+<input hidden id="file" type="file" accept=".bin" aria-label="weights.bin">
+<footer id="info"></footer>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const draft=$('draft'),q=$('q');
+let chars,ids,H,W,R,U,b,c,end,ready=false,composing=false;
+function load(buffer){
+  const view=new DataView(buffer),decode=(pos,len)=>new TextDecoder().decode(new Uint8Array(buffer,pos,len));
+  if(decode(0,4)!=='RNN2')throw Error();
+  const n=view.getUint32(4,true),meta=JSON.parse(decode(8,n));
+  chars=[...meta.chars];H=meta.h;end=chars.length;
+  ids=new Map(chars.map((ch,i)=>[ch,i]));
+  let offset=8+n;
+  if(!Number.isInteger(H)||H<=0||!end||ids.size!==end||
+    offset+4*((end+4)*H+H*H+H+H*(end+1)+end+1)!==buffer.byteLength)throw Error();
+  function take(size){
+    return Float32Array.from({length:size},()=>{
+      const x=view.getFloat32(offset,true);offset+=4;
+      if(!Number.isFinite(x))throw Error();
+      return x;
+    });
+  }
+  W=take((end+4)*H);R=take(H*H);b=take(H);U=take(H*(end+1));c=take(end+1);
+  ready=true;$('send').disabled=false;$('file').hidden=true;
+  $('info').textContent='辞書 '+end+'文字　／　'+buffer.byteLength.toLocaleString()+' バイト　／　端末内で生成';
+  $('msg').textContent='';suggest();
+}
+function generate(text,chat,random=false){
+  let h=new Float32Array(H);
+  function feed(id){
+    h=h.map((_,j)=>{
+      let x=b[j]+W[id*H+j];
+      for(let i=0;i<H;i++)x+=h[i]*R[i*H+j];
+      return Math.tanh(x);
+    });
+  }
+  feed(end+(chat?1:3));
+  for(const ch of text)feed(ids.get(ch));
+  if(chat)feed(end+2);
+  let result='';
+  for(let k=0;k<(chat?32:20);k++){
+    const scores=c.map((v,j)=>{
+      for(let i=0;i<H;i++)v+=h[i]*U[i*c.length+j];
+      return v;
+    });
+    let best=-Infinity,id=end;
+    for(let i=0;i<scores.length;i++){
+      const value=scores[i]-(random ? 0.72*Math.log(-Math.log(Math.random())):0);
+      if(value>best){best=value;id=i}
+    }
+    if(id===end)break;
+    result+=chars[id];feed(id);
+    if(!chat&&/[。！？.!?]/u.test(chars[id]))break;
+  }
+  return result;
+}
+function valid(text){
+  const unknown=[...new Set([...text].filter(ch=>!ids.has(ch)))];
+  $('msg').textContent=unknown.length?'辞書にない文字があります。'+JSON.stringify(unknown.slice(0,6).join('')):'';
+  return !unknown.length;
+}
+function show(value){
+  $('prefix').textContent=draft.value;
+  $('tail').textContent=value;
+  $('hint').textContent=value?'候補　'+value:'';
+  $('accept').disabled=$('clear').disabled=!value;
+  $('ghost').scrollTop=draft.scrollTop;
+}
+function suggest(random=false){
+  const old=$('tail').textContent;
+  show('');$('again').disabled=true;
+  if(!ready||composing||$('writing').hidden)return;
+  const text=draft.value.normalize('NFC');
+  if(!valid(text)||!text||draft.selectionStart!==draft.value.length)return;
+  const context=[...text].slice(-64).join('');
+  let value=generate(context,false,random);
+  if(random)for(let i=0;i<6&&(!value||value===old);i++)value=generate(context,false,true);
+  show(value);$('again').disabled=false;
+  if(!value)$('msg').textContent='候補がありません。別の候補を試してください。';
+}
+draft.oncompositionstart=()=>{composing=true;show('')};
+draft.oncompositionend=()=>{composing=false;suggest()};
+draft.oninput=draft.onclick=()=>suggest();
+draft.onkeyup=e=>{if(/^(Arrow|Home|End)/.test(e.key))suggest()};
+draft.onscroll=()=>{$('ghost').scrollTop=draft.scrollTop};
+$('again').onclick=()=>suggest(true);
+$('clear').onclick=()=>{show('');draft.focus()};
+$('accept').onclick=()=>{
+  draft.value+=$('tail').textContent;draft.focus();
+  draft.setSelectionRange(draft.value.length,draft.value.length);
+  draft.scrollTop=draft.scrollHeight;suggest();
+};
+draft.onkeydown=e=>{
+  if(e.isComposing||composing||e.shiftKey||!$('tail').textContent)return;
+  if(e.key==='Tab'||e.key==='Escape'){
+    e.preventDefault();$(e.key==='Tab'?'accept':'clear').click();
+  }
+};
+document.querySelector('form').onsubmit=e=>{
+  e.preventDefault();
+  if(!ready)return;
+  const s=q.value.normalize('NFC');
+  $('answer').textContent='';
+  if(!valid(s))return;
+  if([...s].length>64){$('msg').textContent='64文字以内で入力してください。';return}
+  $('answer').textContent=generate(s,true);
+  if(!$('answer').textContent)$('msg').textContent='返事は空でした。';
+  q.select();
+};
+function mode(chat){
+  $('writing').hidden=chat;$('chat').hidden=!chat;
+  $('write').setAttribute('aria-pressed',String(!chat));$('talk').setAttribute('aria-pressed',String(chat));
+  if(ready){$('msg').textContent='';if(!chat)suggest()}
+  (chat?q:draft).focus();
+}
+$('write').onclick=()=>mode(false);$('talk').onclick=()=>mode(true);
+function manual(){$('file').hidden=false;$('msg').textContent='学習後に生成した weights.bin を選択してください。'}
+$('file').onchange=async()=>{try{load(await $('file').files[0].arrayBuffer())}catch{manual()}};
+if(location.protocol==='file:')manual();
+else fetch('./weights.bin',{cache:'no-store'}).then(r=>{if(!r.ok)throw Error();return r.arrayBuffer()}).then(load).catch(manual);
+</script>
+</html>
