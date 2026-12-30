@@ -32,11 +32,12 @@ footer{margin-top:28px;border-top:1px solid #d4dfd7;padding-top:12px}
 </style>
 <main>
 <h1>sikimuAI</h1>
+<p>宮沢賢治『注文の多い料理店』の本文だけで学習しました。対話は未学習です。</p>
 <nav><button id="write" aria-pressed="true">文章補完</button><button id="talk" aria-pressed="false">対話</button></nav>
 <section id="writing">
 <div class="card"><div class="editor">
 <div id="ghost" aria-hidden="true"><span id="prefix"></span><b id="tail"></b></div>
-<textarea id="draft" spellcheck="false" aria-label="文章を入力" placeholder="文章を入力"></textarea>
+<textarea id="draft" spellcheck="false" aria-label="文章を入力" placeholder="二人の若い紳士"></textarea>
 </div></div>
 <div class="row"><button id="accept" class="primary" disabled>確定</button><button id="again" disabled>別の候補</button><button id="clear" disabled>破棄</button></div>
 <p>文末に続きが薄く表示されます。Tab で確定、Esc で破棄。</p>
@@ -45,7 +46,7 @@ footer{margin-top:28px;border-top:1px solid #d4dfd7;padding-top:12px}
 <section id="chat" hidden>
 <div class="card"><output id="answer" aria-label="返事"></output>
 <form><input id="q" aria-label="質問" placeholder="質問を入力" required autocomplete="off"><button id="send" class="primary" disabled>送る</button></form></div>
-<p>一問一答です。前のやりとりは覚えません。</p>
+<p>対話用の学習はしていないため、返事は実験用です。</p>
 </section>
 <p id="msg" role="status">読み込み中…</p>
 <input hidden id="file" type="file" accept=".bin" aria-label="weights.bin">
