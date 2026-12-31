@@ -11,7 +11,9 @@ h1{font-size:1.55rem;letter-spacing:.06em;margin:0 0 24px}
 nav{display:flex;background:#e1e9e2;border-radius:14px;padding:5px;margin-bottom:20px}
 button,input{font:inherit;color:inherit;min-width:0}
 button{border:none;border-radius:10px;padding:10px 16px;background:#e2ebe5;cursor:pointer;font-weight:550}
-nav button{flex:1;background:transparent}
+#seed{width:100%;padding:10px;border:1px solid #cadad1;border-radius:10px}
+#spoken{white-space:pre-wrap}
+nav button{flex:1;padding:10px 2px;background:transparent}
 nav button[aria-pressed=true]{background:white;box-shadow:0 1px 5px #1232}
 .primary{color:white;background:#17634f}
 button:disabled{opacity:.45;cursor:default}
@@ -33,7 +35,7 @@ footer{margin-top:28px;border-top:1px solid #d4dfd7;padding-top:12px}
 <main>
 <h1>sikimuAI</h1>
 <p>宮沢賢治『注文の多い料理店』の本文だけで学習しました。対話は未学習です。</p>
-<nav><button id="write" aria-pressed="true">文章補完</button><button id="talk" aria-pressed="false">対話</button></nav>
+<nav><button id="write" aria-pressed="true">文章補完</button><button id="talk" aria-pressed="false">対話</button><button id="solo" aria-pressed="false">一人語り</button></nav>
 <section id="writing">
 <div class="card"><div class="editor">
 <div id="ghost" aria-hidden="true"><span id="prefix"></span><b id="tail"></b></div>
@@ -47,6 +49,16 @@ footer{margin-top:28px;border-top:1px solid #d4dfd7;padding-top:12px}
 <div class="card"><output id="answer" aria-label="返事"></output>
 <form><input id="q" aria-label="質問" placeholder="質問を入力" required autocomplete="off"><button id="send" class="primary" disabled>送る</button></form></div>
 <p>対話用の学習はしていないため、返事は実験用です。</p>
+</section>
+<section id="monologue" hidden>
+<div class="card">
+<label for="seed">最初のひとこと</label>
+<input id="seed" placeholder="二人の若い紳士" autocomplete="off">
+<div class="row"><button class="primary" id="play" disabled>読み上げ開始</button><button id="stop" disabled>停止</button></div>
+<p id="phase">直前に読んだ部分だけを使い、続きを語り続けます。</p>
+<output id="spoken" aria-label="読み上げ中の文章"></output>
+</div>
+<p>ブラウザーの日本語音声を使います。音声によってはオンラインで処理されます。</p>
 </section>
 <p id="msg" role="status">読み込み中…</p>
 <input hidden id="file" type="file" accept=".bin" aria-label="weights.bin">
@@ -74,11 +86,11 @@ function load(buffer){
     });
   }
   W=take((end+4)*H);R=take(H*H);b=take(H);U=take(H*(end+1));c=take(end+1);
-  ready=true;$('send').disabled=false;$('file').hidden=true;
+  ready=true;$('play').disabled=!canSpeak;$('send').disabled=false;$('file').hidden=true;
   $('info').textContent='辞書 '+end+'文字　／　'+buffer.byteLength.toLocaleString()+' バイト　／　端末内で生成';
   $('msg').textContent='';suggest();
 }
-function generate(text,chat,random=false){
+function generate(text,chat,random=false,spoken=false){
   let h=new Float32Array(H);
   function feed(id){
     h=h.map((_,j)=>{
@@ -98,6 +110,7 @@ function generate(text,chat,random=false){
     });
     let best=-Infinity,id=end;
     for(let i=0;i<scores.length;i++){
+      if(spoken&&k===0&&(i===end||!/[\p{L}\p{N}]/u.test(chars[i])))continue;
       const value=scores[i]-(random ? 0.72*Math.log(-Math.log(Math.random())):0);
       if(value>best){best=value;id=i}
     }
@@ -160,13 +173,74 @@ document.querySelector('form').onsubmit=e=>{
   if(!$('answer').textContent)$('msg').textContent='返事は空でした。';
   q.select();
 };
-function mode(chat){
-  $('writing').hidden=chat;$('chat').hidden=!chat;
-  $('write').setAttribute('aria-pressed',String(!chat));$('talk').setAttribute('aria-pressed',String(chat));
+const synth=window.speechSynthesis;
+const canSpeak=!!synth&&typeof window.SpeechSynthesisUtterance==='function';
+if(!canSpeak)$('phase').textContent='このブラウザーは音声読み上げに対応していません。';
+let current=null;
+function stopSolo(reason='停止しました。'){
+  if(!current)return;
+  current=null;
+  $('seed').readOnly=false;
+  $('play').disabled=false;
+  $('stop').disabled=true;
+  $('phase').textContent=reason;
+  synth.cancel();
+}
+function speakPart(part,number){
+  const utterance=new SpeechSynthesisUtterance(part);
+  current=utterance;
+  utterance.lang='ja-JP';
+  const voices=synth.getVoices().filter(v=>/^ja(?:[-_]|$)/i.test(v.lang));
+  const voice=voices.find(v=>v.localService)||voices[0];
+  if(voice)utterance.voice=voice;
+  $('phase').textContent=number?'読み上げ中　続き '+number:'入力文を読み上げ中';
+  $('spoken').textContent=part;
+  utterance.onerror=()=>{
+    if(current===utterance)stopSolo('読み上げに失敗しました。端末の日本語音声を確認してください。');
+  };
+  utterance.onend=()=>{
+    if(current!==utterance)return;
+    utterance.onend=utterance.onerror=null;
+    // Start each prediction with a fresh hidden state and only this utterance.
+    setTimeout(()=>{
+      if(current!==utterance)return;
+      for(let i=0;i<10;i++){
+        const next=generate(part,false,true,true);
+        if(/[\p{L}\p{N}]/u.test(next)&&(next!==part||i===9)){
+          speakPart(next,number+1);
+          return;
+        }
+      }
+      stopSolo('読み上げられる続きが見つかりませんでした。');
+    },120);
+  };
+  try{synth.speak(utterance)}catch{utterance.onerror()}
+}
+$('play').onclick=()=>{
+  if(!ready||current||!canSpeak)return;
+  const text=$('seed').value.normalize('NFC').trim();
+  if(!text){$('msg').textContent='最初のひとことを入力してください。';return}
+  if(!valid(text))return;
+  $('seed').readOnly=true;
+  $('play').disabled=true;
+  $('stop').disabled=false;
+  speakPart(text,0);
+};
+$('stop').onclick=()=>stopSolo();
+window.addEventListener('pagehide',()=>stopSolo());
+window.addEventListener('keydown',e=>{if(e.key==='Escape'&&!e.isComposing)stopSolo()});
+function mode(chat,solo=false){
+  stopSolo();
+  $('monologue').hidden=!solo;
+  $('solo').setAttribute('aria-pressed',String(solo));
+  $('writing').hidden=chat||solo;$('chat').hidden=!chat;
+  $('write').setAttribute('aria-pressed',String(!chat&&!solo));$('talk').setAttribute('aria-pressed',String(chat));
   if(ready){$('msg').textContent='';if(!chat)suggest()}
-  (chat?q:draft).focus();
+  if(solo&&!$('seed').value)$('seed').value=draft.value;
+  (solo?$('seed'):chat?q:draft).focus();
 }
 $('write').onclick=()=>mode(false);$('talk').onclick=()=>mode(true);
+$('solo').onclick=()=>mode(false,true);
 function manual(){$('file').hidden=false;$('msg').textContent='学習後に生成した weights.bin を選択してください。'}
 $('file').onchange=async()=>{try{load(await $('file').files[0].arrayBuffer())}catch{manual()}};
 if(location.protocol==='file:')manual();
