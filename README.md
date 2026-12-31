@@ -58,3 +58,5 @@ MITライセンスは [voice/LICENSE](voice/LICENSE) に収録。録音や外部
 curl -fLO https://raw.githubusercontent.com/fixtan/hitokoe/069115098eede253795b7ba4fc8d2e418cacc6ba/hitokoe.js
 npx --yes esbuild@0.25.12 main.js --charset=utf8 --bundle --minify --outfile=voice.js --banner:js='/*! hitokoe MIT (c) 2026 Lain (fixtan), see LICENSE */'
 ```
+
+一人語りの声は9種類です。標準は少女（やわらか）。少年とおじさんは高さや響きを調整した独自設定です。再生中の変更は次の一節から反映します。

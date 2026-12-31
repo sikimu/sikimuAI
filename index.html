@@ -11,6 +11,7 @@ h1{font-size:1.55rem;letter-spacing:.06em;margin:0 0 24px}
 nav{display:flex;background:#e1e9e2;border-radius:14px;padding:5px;margin-bottom:20px}
 button,input{font:inherit;color:inherit;min-width:0}
 button{border:none;border-radius:10px;padding:10px 16px;background:#e2ebe5;cursor:pointer;font-weight:550}
+#voice{font:inherit;color:inherit;background:white;flex:1;min-width:0;padding:8px;border:1px solid #cadad1;border-radius:10px}
 #seed{width:100%;padding:10px;border:1px solid #cadad1;border-radius:10px}
 #spoken{white-space:pre-wrap}
 nav button{flex:1;padding:10px 2px;background:transparent}
@@ -54,11 +55,24 @@ footer{margin-top:28px;border-top:1px solid #d4dfd7;padding-top:12px}
 <div class="card">
 <label for="seed">最初のひとこと</label>
 <input id="seed" placeholder="二人の若い紳士" autocomplete="off">
+<div class="row" style="align-items:center">
+<label for="voice">声</label>
+<select id="voice">
+<option value="a">少女（やわらか）</option>
+<option value="b">少女（甘め）</option>
+<option value="d">少女（幼い）</option>
+<option value="boy">少年</option>
+<option value="man">おじさん</option>
+<option value="c">落ち着いた声</option>
+<option value="e">息まじり</option>
+<option value="hush">ささやき</option>
+<option value="chip">ロボット</option>
+</select></div>
 <div class="row"><button class="primary" id="play" disabled>読み上げ開始</button><button id="stop" disabled>停止</button></div>
 <p id="phase">直前に読んだ部分だけを使い、続きを語り続けます。</p>
 <output id="spoken" aria-label="読み上げ中の文章"></output>
 </div>
-<p><a href="https://github.com/fixtan/hitokoe">hitokoe</a> で声を端末内合成します。漢字は作品用の簡易辞書で読むため、誤読があります。</p>
+<p><a href="https://github.com/fixtan/hitokoe">hitokoe</a> で端末内合成します。声の変更は次の一節から反映されます。漢字は作品用の簡易辞書で読むため、誤読があります。</p>
 </section>
 <p id="msg" role="status">読み込み中…</p>
 <input hidden id="file" type="file" accept=".bin" aria-label="weights.bin">
@@ -180,7 +194,7 @@ let audio,current=null,enginePromise;
 function getEngine(){
   if(!enginePromise)enginePromise=new Promise((resolve,reject)=>{
     const tag=document.createElement('script');
-    tag.src='./voice/voice.js';
+    tag.src='./voice/voice.js?v=2';
     tag.onload=()=>window.kanaWave?resolve():reject();
     tag.onerror=reject;
     document.head.appendChild(tag);
@@ -206,7 +220,7 @@ function speakPart(session,part,number){
   if(current!==session)return;
   try{
     const reading=window.readKana(part);
-    const {wave,rate}=window.kanaWave(reading);
+    const {wave,rate}=window.kanaWave(reading,$('voice').value);
     if(!wave.some(x=>Math.abs(x)>.001)){
       stopSolo('読み上げられる言葉を入力してください。');return;
     }
