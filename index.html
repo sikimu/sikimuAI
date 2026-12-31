@@ -58,7 +58,7 @@ footer{margin-top:28px;border-top:1px solid #d4dfd7;padding-top:12px}
 <p id="phase">直前に読んだ部分だけを使い、続きを語り続けます。</p>
 <output id="spoken" aria-label="読み上げ中の文章"></output>
 </div>
-<p>ブラウザーの日本語音声を使います。音声によってはオンラインで処理されます。</p>
+<p><a href="https://github.com/fixtan/hitokoe">hitokoe</a> で声を端末内合成します。漢字は作品用の簡易辞書で読むため、誤読があります。</p>
 </section>
 <p id="msg" role="status">読み込み中…</p>
 <input hidden id="file" type="file" accept=".bin" aria-label="weights.bin">
@@ -173,58 +173,87 @@ document.querySelector('form').onsubmit=e=>{
   if(!$('answer').textContent)$('msg').textContent='返事は空でした。';
   q.select();
 };
-const synth=window.speechSynthesis;
-const canSpeak=!!synth&&typeof window.SpeechSynthesisUtterance==='function';
-if(!canSpeak)$('phase').textContent='このブラウザーは音声読み上げに対応していません。';
-let current=null;
+const AudioEngine=window.AudioContext||window.webkitAudioContext;
+const canSpeak=!!AudioEngine;
+if(!canSpeak)$('phase').textContent='この端末では音声を再生できません。';
+let audio,current=null,enginePromise;
+function getEngine(){
+  if(!enginePromise)enginePromise=new Promise((resolve,reject)=>{
+    const tag=document.createElement('script');
+    tag.src='./voice/voice.js';
+    tag.onload=()=>window.kanaWave?resolve():reject();
+    tag.onerror=reject;
+    document.head.appendChild(tag);
+  }).catch(err=>{enginePromise=null;throw err});
+  return enginePromise;
+}
 function stopSolo(reason='停止しました。'){
-  if(!current)return;
+  const session=current;
+  if(!session)return;
   current=null;
+  clearTimeout(session.timer);
+  if(session.src){
+    session.src.onended=null;
+    session.src.stop();
+    session.src.disconnect();
+  }
   $('seed').readOnly=false;
   $('play').disabled=false;
   $('stop').disabled=true;
   $('phase').textContent=reason;
-  synth.cancel();
 }
-function speakPart(part,number){
-  const utterance=new SpeechSynthesisUtterance(part);
-  current=utterance;
-  utterance.lang='ja-JP';
-  const voices=synth.getVoices().filter(v=>/^ja(?:[-_]|$)/i.test(v.lang));
-  const voice=voices.find(v=>v.localService)||voices[0];
-  if(voice)utterance.voice=voice;
-  $('phase').textContent=number?'読み上げ中　続き '+number:'入力文を読み上げ中';
-  $('spoken').textContent=part;
-  utterance.onerror=()=>{
-    if(current===utterance)stopSolo('読み上げに失敗しました。端末の日本語音声を確認してください。');
-  };
-  utterance.onend=()=>{
-    if(current!==utterance)return;
-    utterance.onend=utterance.onerror=null;
-    // Start each prediction with a fresh hidden state and only this utterance.
-    setTimeout(()=>{
-      if(current!==utterance)return;
-      for(let i=0;i<10;i++){
-        const next=generate(part,false,true,true);
-        if(/[\p{L}\p{N}]/u.test(next)&&(next!==part||i===9)){
-          speakPart(next,number+1);
-          return;
+function speakPart(session,part,number){
+  if(current!==session)return;
+  try{
+    const reading=window.readKana(part);
+    const {wave,rate}=window.kanaWave(reading);
+    if(!wave.some(x=>Math.abs(x)>.001)){
+      stopSolo('読み上げられる言葉を入力してください。');return;
+    }
+    const buf=audio.createBuffer(1,wave.length,rate);
+    buf.copyToChannel(wave,0);
+    const src=audio.createBufferSource();
+    src.buffer=buf;
+    src.connect(audio.destination);
+    src.onended=()=>{
+      src.disconnect();
+      if(current!==session||session.src!==src)return;
+      session.src=null;
+      session.timer=setTimeout(()=>{
+        if(current!==session)return;
+        // Only the finished fragment, in its original orthography, is context.
+        for(let i=0;i<10;i++){
+          const next=generate(part,false,true,true);
+          if(/[あ-ちつ-もやゆよら-ろわんア-チツ-モヤユヨラ-ロワン]/u.test(window.readKana(next))&&(next!==part||i===9)){
+            speakPart(session,next,number+1);
+            return;
+          }
         }
-      }
-      stopSolo('読み上げられる続きが見つかりませんでした。');
-    },120);
-  };
-  try{synth.speak(utterance)}catch{utterance.onerror()}
+        stopSolo('読み上げられる続きが見つかりませんでした。');
+      },120);
+    };
+    src.start();session.src=src;
+    $('phase').textContent=number?'読み上げ中　続き '+number:'入力文を読み上げ中';
+    $('spoken').textContent=part;
+  }catch{stopSolo('音声を作れませんでした。もう一度お試しください。')}
 }
-$('play').onclick=()=>{
+$('play').onclick=async()=>{
   if(!ready||current||!canSpeak)return;
   const text=$('seed').value.normalize('NFC').trim();
   if(!text){$('msg').textContent='最初のひとことを入力してください。';return}
   if(!valid(text))return;
+  if([...text].length>128){$('msg').textContent='最初のひとことは128文字以内で入力してください。';return}
+  const session=current={};
   $('seed').readOnly=true;
   $('play').disabled=true;
   $('stop').disabled=false;
-  speakPart(text,0);
+  $('spoken').textContent='';
+  $('phase').textContent='音声を準備中…';
+  try{
+    if(!audio||audio.state==='closed')audio=new AudioEngine();
+    await Promise.all([audio.resume(),getEngine()]);
+    speakPart(session,text,0);
+  }catch{if(session===current)stopSolo('音声を準備できませんでした。再読み込みしてください。')}
 };
 $('stop').onclick=()=>stopSolo();
 window.addEventListener('pagehide',()=>stopSolo());
