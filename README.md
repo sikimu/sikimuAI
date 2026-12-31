@@ -43,7 +43,7 @@ http://127.0.0.1:8000/ を開きます。推論はブラウザー内で行いま
 入力可能な文字は学習データに依存します。
 
 ## 一人語り
-最初のひとこと（128文字以内）を読み終えたら、文章補完と同じモデルで最大20文字を生成します。
+声は標準の少女（やわらか）だけを使用します。最初のひとこと（128文字以内）を読み終えたら、文章補完と同じモデルで最大20文字を生成します。
 次の入力は今読み終えた断片だけです。読み上げ用のかな変換はモデルへの入力に影響しません。
 停止、Esc、モード変更、ページ離脱で終了します。文字の選択は確率的です。
 
@@ -56,7 +56,6 @@ MITライセンスは [voice/LICENSE](voice/LICENSE) に収録。録音や外部
 再ビルドするには voice ディレクトリで以下を実行します。通常の利用には不要です。
 ```sh
 curl -fLO https://raw.githubusercontent.com/fixtan/hitokoe/069115098eede253795b7ba4fc8d2e418cacc6ba/hitokoe.js
+sed '/^export const PEOPLE = {/,/^};/d; /^export const person =/c\export const person = () => ({ ...BASE });' hitokoe.js > single.js
 npx --yes esbuild@0.25.12 main.js --charset=utf8 --bundle --minify --outfile=voice.js --banner:js='/*! hitokoe MIT (c) 2026 Lain (fixtan), see LICENSE */'
 ```
-
-一人語りの声は9種類です。標準は少女（やわらか）。少年とおじさんは高さや響きを調整した独自設定です。再生中の変更は次の一節から反映します。
